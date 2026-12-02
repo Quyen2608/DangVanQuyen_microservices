@@ -14,6 +14,7 @@ import org.springframework.transaction.annotation.Transactional;
 import com.example.deliveryservice.entity.DeliveryEntity;
 import com.example.deliveryservice.entity.DeliveryRatingEntity;
 import com.example.deliveryservice.entity.DeliveryStatusEventEntity;
+import com.example.deliveryservice.client.CustomerClient;
 import com.example.deliveryservice.repository.DeliveryRatingRepository;
 import com.example.deliveryservice.repository.DeliveryRepository;
 import com.example.deliveryservice.repository.DeliveryStatusEventRepository;
@@ -27,12 +28,14 @@ public class DeliveryService {
     private final DeliveryRepository deliveries;
     private final DeliveryStatusEventRepository events;
     private final DeliveryRatingRepository ratings;
+    private final CustomerClient customers;
 
     public DeliveryService(DeliveryRepository deliveries, DeliveryStatusEventRepository events,
-            DeliveryRatingRepository ratings) {
+            DeliveryRatingRepository ratings, CustomerClient customers) {
         this.deliveries = deliveries;
         this.events = events;
         this.ratings = ratings;
+        this.customers = customers;
     }
 
     @Transactional(readOnly = true)
@@ -51,6 +54,7 @@ public class DeliveryService {
     }
 
     public DeliveryEntity create(long customerId, String pickupAddress, String deliveryAddress, BigDecimal weight) {
+        customers.getById(customerId);
         BigDecimal normalizedWeight = weight.setScale(2, RoundingMode.HALF_UP);
         BigDecimal fee = calculateFee(normalizedWeight);
         String trackingCode = "DLV" + UUID.randomUUID().toString()
@@ -63,6 +67,7 @@ public class DeliveryService {
 
     public DeliveryEntity update(DeliveryEntity delivery, long customerId, String pickupAddress,
             String deliveryAddress, BigDecimal weight) {
+        customers.getById(customerId);
         BigDecimal normalizedWeight = weight.setScale(2, RoundingMode.HALF_UP);
         delivery.update(customerId, pickupAddress, deliveryAddress, normalizedWeight, calculateFee(normalizedWeight));
         return deliveries.save(delivery);

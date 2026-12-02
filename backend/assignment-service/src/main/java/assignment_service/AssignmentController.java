@@ -2,20 +2,28 @@ package assignment_service;
 
 import java.time.Instant;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.stream.Collectors;
 
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
-import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
+
+import assignment_service.dto.AssignmentRequest;
+import assignment_service.dto.AssignmentResponse;
+import assignment_service.dto.DriverChangeRequest;
+import assignment_service.dto.DriverStatisticsResponse;
+import assignment_service.dto.ResultRequest;
+import assignment_service.exception.BusinessRuleException;
+import assignment_service.exception.ConflictException;
+import assignment_service.exception.ResourceNotFoundException;
+import jakarta.validation.Valid;
 
 @RestController
 @RequestMapping("/api/assignments")
-@CrossOrigin(origins = "*")
 @Transactional
 public class AssignmentController {
     private final AssignmentRepository assignments;
@@ -31,130 +39,125 @@ public class AssignmentController {
     }
 
     @GetMapping
-    public List<Assignment> getAssignments(@RequestParam(required = false) Long deliveryId) {
+    public List<AssignmentResponse> getAssignments(@RequestParam(required = false) Long deliveryId) {
         return assignments.findAll().stream()
                 .filter(item -> deliveryId == null || item.getDeliveryId() == deliveryId)
-                .map(this::toAssignment).toList();
+                .map(this::toResponse).toList();
     }
 
     @GetMapping("/statistics/drivers")
-    public List<DriverStatistics> getDriverStatistics() {
+    public List<DriverStatisticsResponse> getDriverStatistics() {
         return assignments.findAll().stream()
                 .collect(Collectors.groupingBy(AssignmentEntity::getDriverId))
                 .entrySet().stream().map(entry -> {
                     long delivered = entry.getValue().stream().filter(a -> "DELIVERED".equals(a.getStatus())).count();
                     long failed = entry.getValue().stream().filter(a -> "FAILED".equals(a.getStatus())).count();
                     long total = entry.getValue().size();
-                    return new DriverStatistics(entry.getKey(), total, delivered, failed,
+                    return new DriverStatisticsResponse(entry.getKey(), total, delivered, failed,
                             total == 0 ? 0 : delivered * 100.0 / total);
                 }).toList();
     }
 
     @GetMapping("/{id}")
-    public ResponseEntity<Assignment> getAssignment(@PathVariable long id) {
-        return assignments.findById(id).map(this::toAssignment).map(ResponseEntity::ok)
-                .orElseGet(() -> ResponseEntity.notFound().build());
+    public AssignmentResponse getAssignment(@PathVariable long id) {
+        return assignments.findById(id).map(this::toResponse)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy phân công: " + id));
     }
 
     @PostMapping
-    public ResponseEntity<?> createAssignment(@RequestBody AssignmentRequest request) {
-        if (!isValid(request)) return ResponseEntity.badRequest().build();
+    public ResponseEntity<AssignmentResponse> createAssignment(@Valid @RequestBody AssignmentRequest request) {
         if (assignments.existsByDeliveryIdAndStatus(request.deliveryId(), "ASSIGNED")) {
-            return ResponseEntity.status(409).body("Đơn hàng đã được phân công.");
+            throw new ConflictException("Đơn giao hàng đã được phân công.");
         }
-        try {
-            Map<?, ?> delivery = deliveryClient.get().uri("/api/deliveries/{id}", request.deliveryId())
-                    .retrieve().body(Map.class);
-            Map<?, ?> driver = driverClient.get().uri("/api/drivers/{id}", request.driverId())
-                    .retrieve().body(Map.class);
-            if (delivery == null || driver == null || Boolean.FALSE.equals(driver.get("active"))
-                    || Boolean.FALSE.equals(driver.get("available"))
-                    || List.of("DELIVERED", "CANCELLED").contains(delivery.get("status"))) {
-                return ResponseEntity.unprocessableEntity().build();
-            }
-        } catch (HttpClientErrorException.NotFound exception) {
-            return ResponseEntity.badRequest().build();
-        }
-        driverClient.patch().uri("/api/drivers/{id}/availability", request.driverId())
-                .body(Map.of("available", false)).retrieve().toBodilessEntity();
+        verifyAssignmentEligibility(request.deliveryId(), request.driverId());
+        setDriverAvailability(request.driverId(), false);
         AssignmentEntity entity = assignments.save(
                 new AssignmentEntity(request.deliveryId(), request.driverId(), "ASSIGNED", Instant.now()));
-        return ResponseEntity.status(201).body(toAssignment(entity));
+        return ResponseEntity.status(HttpStatus.CREATED).body(toResponse(entity));
     }
 
     @PutMapping("/{id}/driver")
-    public ResponseEntity<?> changeDriver(@PathVariable long id, @RequestBody DriverChangeRequest request) {
-        AssignmentEntity entity = assignments.findById(id).orElse(null);
-        if (entity == null) return ResponseEntity.notFound().build();
-        if (!"ASSIGNED".equals(entity.getStatus())) return ResponseEntity.unprocessableEntity().build();
-        if (request == null || request.driverId() < 1) return ResponseEntity.badRequest().build();
-        if (request.driverId() == entity.getDriverId()) return ResponseEntity.ok(toAssignment(entity));
-        try {
-            Map<?, ?> driver = driverClient.get().uri("/api/drivers/{id}", request.driverId())
-                    .retrieve().body(Map.class);
-            if (driver == null || Boolean.FALSE.equals(driver.get("active"))
-                    || Boolean.FALSE.equals(driver.get("available"))) {
-                return ResponseEntity.unprocessableEntity().build();
-            }
-        } catch (HttpClientErrorException.NotFound exception) {
-            return ResponseEntity.badRequest().build();
-        }
-        driverClient.patch().uri("/api/drivers/{id}/availability", request.driverId())
-                .body(Map.of("available", false)).retrieve().toBodilessEntity();
-        driverClient.patch().uri("/api/drivers/{id}/availability", entity.getDriverId())
-                .body(Map.of("available", true)).retrieve().toBodilessEntity();
-        entity.changeDriver(request.driverId());
-        return ResponseEntity.ok(toAssignment(assignments.save(entity)));
+    public AssignmentResponse changeDriver(@PathVariable long id, @Valid @RequestBody DriverChangeRequest request) {
+        return changeAssignedDriver(id, request.driverId());
     }
 
     @PatchMapping("/{id}/result")
-    public ResponseEntity<?> recordResult(@PathVariable long id, @RequestBody ResultRequest request) {
-        AssignmentEntity entity = assignments.findById(id).orElse(null);
-        if (entity == null) return ResponseEntity.notFound().build();
-        if (!"ASSIGNED".equals(entity.getStatus())) return ResponseEntity.unprocessableEntity().build();
-        String result = request == null || request.status() == null
-                ? "" : request.status().trim().toUpperCase(Locale.ROOT);
-        if (!List.of("DELIVERED", "FAILED").contains(result)) return ResponseEntity.badRequest().build();
+    public AssignmentResponse recordResult(@PathVariable long id, @Valid @RequestBody ResultRequest request) {
+        AssignmentEntity entity = getAssignedEntity(id);
+        String result = request.status().trim().toUpperCase();
         deliveryClient.patch().uri("/api/deliveries/{id}/status", entity.getDeliveryId())
                 .body(Map.of("status", result, "note", "Kết quả giao hàng được cập nhật."))
                 .retrieve().toBodilessEntity();
-        driverClient.patch().uri("/api/drivers/{id}/availability", entity.getDriverId())
-                .body(Map.of("available", true)).retrieve().toBodilessEntity();
+        setDriverAvailability(entity.getDriverId(), true);
         entity.recordResult(result);
-        return ResponseEntity.ok(toAssignment(assignments.save(entity)));
+        return toResponse(assignments.save(entity));
     }
 
     @PutMapping("/{id}")
-    public ResponseEntity<?> updateAssignment(@PathVariable long id, @RequestBody AssignmentRequest request) {
-        if (!isValid(request)) return ResponseEntity.badRequest().build();
-        AssignmentEntity entity = assignments.findById(id).orElse(null);
-        if (entity == null) return ResponseEntity.notFound().build();
-        if (!"ASSIGNED".equals(entity.getStatus())) return ResponseEntity.unprocessableEntity().build();
-        return changeDriver(id, new DriverChangeRequest(request.driverId()));
+    public AssignmentResponse updateAssignment(
+            @PathVariable long id, @Valid @RequestBody AssignmentRequest request) {
+        getAssignedEntity(id);
+        return changeAssignedDriver(id, request.driverId());
     }
 
     @DeleteMapping("/{id}")
     public ResponseEntity<Void> deleteAssignment(@PathVariable long id) {
-        AssignmentEntity entity = assignments.findById(id).orElse(null);
-        if (entity == null) return ResponseEntity.notFound().build();
+        AssignmentEntity entity = assignments.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy phân công: " + id));
         if ("ASSIGNED".equals(entity.getStatus())) {
-            driverClient.patch().uri("/api/drivers/{id}/availability", entity.getDriverId())
-                    .body(Map.of("available", true)).retrieve().toBodilessEntity();
+            setDriverAvailability(entity.getDriverId(), true);
         }
         assignments.delete(entity);
         return ResponseEntity.noContent().build();
     }
 
-    private boolean isValid(AssignmentRequest request) {
-        return request != null && request.deliveryId() > 0 && request.driverId() > 0;
+    private AssignmentResponse changeAssignedDriver(long id, long newDriverId) {
+        AssignmentEntity entity = getAssignedEntity(id);
+        if (newDriverId == entity.getDriverId()) {
+            return toResponse(entity);
+        }
+        verifyDriverAvailable(newDriverId);
+        setDriverAvailability(newDriverId, false);
+        setDriverAvailability(entity.getDriverId(), true);
+        entity.changeDriver(newDriverId);
+        return toResponse(assignments.save(entity));
     }
-    private Assignment toAssignment(AssignmentEntity entity) {
-        return new Assignment(entity.getId(), entity.getDeliveryId(), entity.getDriverId(),
+
+    private AssignmentEntity getAssignedEntity(long id) {
+        AssignmentEntity entity = assignments.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy phân công: " + id));
+        if (!"ASSIGNED".equals(entity.getStatus())) {
+            throw new BusinessRuleException("Chỉ có thể thay đổi phân công đang hoạt động.");
+        }
+        return entity;
+    }
+
+    private void verifyAssignmentEligibility(long deliveryId, long driverId) {
+        Map<?, ?> delivery = deliveryClient.get()
+                .uri("/api/deliveries/{id}", deliveryId)
+                .retrieve().body(Map.class);
+        if (delivery == null || List.of("DELIVERED", "CANCELLED").contains(delivery.get("status"))) {
+            throw new BusinessRuleException("Đơn giao hàng không thể được phân công.");
+        }
+        verifyDriverAvailable(driverId);
+    }
+
+    private void verifyDriverAvailable(long driverId) {
+        Map<?, ?> driver = driverClient.get().uri("/api/drivers/{id}", driverId)
+                .retrieve().body(Map.class);
+        if (driver == null || Boolean.FALSE.equals(driver.get("active"))
+                || Boolean.FALSE.equals(driver.get("available"))) {
+            throw new BusinessRuleException("Tài xế không hoạt động hoặc không sẵn sàng.");
+        }
+    }
+
+    private void setDriverAvailability(long driverId, boolean available) {
+        driverClient.patch().uri("/api/drivers/{id}/availability", driverId)
+                .body(Map.of("available", available)).retrieve().toBodilessEntity();
+    }
+
+    private AssignmentResponse toResponse(AssignmentEntity entity) {
+        return new AssignmentResponse(entity.getId(), entity.getDeliveryId(), entity.getDriverId(),
                 entity.getStatus(), entity.getAssignedAt());
     }
-    public record Assignment(long id, long deliveryId, long driverId, String status, Instant assignedAt) {}
-    public record AssignmentRequest(long deliveryId, long driverId) {}
-    public record DriverChangeRequest(long driverId) {}
-    public record ResultRequest(String status) {}
-    public record DriverStatistics(long driverId, long totalAssignments, long delivered, long failed, double successRate) {}
 }

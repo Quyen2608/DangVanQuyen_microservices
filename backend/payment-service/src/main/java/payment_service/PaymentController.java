@@ -1,6 +1,5 @@
 package payment_service;
 
-import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.Comparator;
 import java.util.List;
@@ -8,15 +7,20 @@ import java.util.Locale;
 import java.util.Map;
 
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
-import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
+
+import jakarta.validation.Valid;
+import payment_service.dto.PaymentRequest;
+import payment_service.dto.PaymentResponse;
+import payment_service.exception.BusinessRuleException;
+import payment_service.exception.ResourceNotFoundException;
 
 @RestController
 @RequestMapping("/api/payments")
-@CrossOrigin(origins = "*")
 @Transactional
 public class PaymentController {
     private final PaymentRepository payments;
@@ -29,115 +33,115 @@ public class PaymentController {
     }
 
     @GetMapping
-    public List<Payment> getPayments(@RequestParam(required = false) Long customerId) {
-        List<PaymentEntity> all = customerId == null ? payments.findAll() : payments.findByCustomerIdOrderById(customerId);
-        return all.stream().sorted(Comparator.comparing(PaymentEntity::getId)).map(this::toPayment).toList();
+    public List<PaymentResponse> getPayments(@RequestParam(required = false) Long customerId) {
+        List<PaymentEntity> all = customerId == null
+                ? payments.findAll()
+                : payments.findByCustomerIdOrderById(customerId);
+        return all.stream().sorted(Comparator.comparing(PaymentEntity::getId))
+                .map(this::toResponse).toList();
     }
 
     @GetMapping("/{id}")
-    public ResponseEntity<Payment> getPayment(@PathVariable long id) {
-        return payments.findById(id).map(this::toPayment).map(ResponseEntity::ok)
-                .orElseGet(() -> ResponseEntity.notFound().build());
+    public PaymentResponse getPayment(@PathVariable long id) {
+        return payments.findById(id).map(this::toResponse)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy thanh toán: " + id));
     }
 
     @PostMapping
-    public ResponseEntity<?> createPayment(@RequestBody PaymentRequest request) {
-        if (request == null || request.deliveryId() < 1 || request.amount() == null
-                || request.amount().signum() <= 0 || request.method() == null) {
-            return ResponseEntity.badRequest().build();
-        }
-        String method = request.method().trim().toUpperCase(Locale.ROOT);
-        if (!List.of("ONLINE", "COD").contains(method)) return ResponseEntity.badRequest().build();
-        try {
-            Map<?, ?> delivery = deliveryClient.get().uri("/api/deliveries/{id}", request.deliveryId())
-                    .retrieve().body(Map.class);
-            if (delivery == null || !(delivery.get("customerId") instanceof Number customerId)) {
-                return ResponseEntity.badRequest().build();
-            }
-            String status = "COD".equals(method) ? "COD_PENDING" : "PENDING";
-            PaymentEntity entity = payments.save(new PaymentEntity(request.deliveryId(), customerId.longValue(),
-                    request.amount(), method, status, Instant.now()));
-            return ResponseEntity.status(201).body(toPayment(entity));
-        } catch (HttpClientErrorException.NotFound exception) {
-            return ResponseEntity.badRequest().build();
-        }
+    public ResponseEntity<PaymentResponse> createPayment(@Valid @RequestBody PaymentRequest request) {
+        String method = normalizeMethod(request.method());
+        long customerId = getCustomerIdForDelivery(request.deliveryId());
+        String status = "COD".equals(method) ? "COD_PENDING" : "PENDING";
+        PaymentEntity entity = payments.save(new PaymentEntity(request.deliveryId(), customerId,
+                request.amount(), method, status, Instant.now()));
+        return ResponseEntity.status(HttpStatus.CREATED).body(toResponse(entity));
     }
 
     @PutMapping("/{id}")
-    public ResponseEntity<?> updatePayment(@PathVariable long id, @RequestBody PaymentRequest request) {
-        if (request == null || request.deliveryId() < 1 || request.amount() == null
-                || request.amount().signum() <= 0 || request.method() == null) {
-            return ResponseEntity.badRequest().build();
-        }
-        PaymentEntity entity = payments.findById(id).orElse(null);
-        if (entity == null) return ResponseEntity.notFound().build();
-        String method = request.method().trim().toUpperCase(Locale.ROOT);
-        if (!List.of("ONLINE", "COD").contains(method)) return ResponseEntity.badRequest().build();
-        try {
-            Map<?, ?> delivery = deliveryClient.get().uri("/api/deliveries/{id}", request.deliveryId())
-                    .retrieve().body(Map.class);
-            if (delivery == null || !(delivery.get("customerId") instanceof Number customerId)) {
-                return ResponseEntity.badRequest().build();
-            }
-            String status = "COD".equals(method) ? "COD_PENDING" : "PENDING";
-            entity.update(request.deliveryId(), customerId.longValue(), request.amount(), method, status);
-        } catch (HttpClientErrorException.NotFound exception) {
-            return ResponseEntity.badRequest().build();
-        }
-        return ResponseEntity.ok(toPayment(payments.save(entity)));
+    public PaymentResponse updatePayment(@PathVariable long id, @Valid @RequestBody PaymentRequest request) {
+        PaymentEntity entity = payments.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy thanh toán: " + id));
+        String method = normalizeMethod(request.method());
+        long customerId = getCustomerIdForDelivery(request.deliveryId());
+        String status = "COD".equals(method) ? "COD_PENDING" : "PENDING";
+        entity.update(request.deliveryId(), customerId, request.amount(), method, status);
+        return toResponse(payments.save(entity));
     }
 
     @PatchMapping("/{id}/confirm")
-    public ResponseEntity<Payment> confirm(@PathVariable long id) {
+    public PaymentResponse confirm(@PathVariable long id) {
         return setStatus(id, "PENDING", "PAID");
     }
 
     @PostMapping("/{id}/simulate-online")
-    public ResponseEntity<Payment> simulateOnline(@PathVariable long id) {
-        PaymentEntity entity = payments.findById(id).orElse(null);
-        if (entity == null) return ResponseEntity.notFound().build();
+    public PaymentResponse simulateOnline(@PathVariable long id) {
+        PaymentEntity entity = getPaymentEntity(id);
         if (!"ONLINE".equals(entity.getMethod()) || !"PENDING".equals(entity.getStatus())) {
-            return ResponseEntity.unprocessableEntity().build();
+            throw new BusinessRuleException("Chỉ xác nhận được khoản thanh toán online đang chờ.");
         }
         entity.setStatus("PAID");
-        return ResponseEntity.ok(toPayment(payments.save(entity)));
+        return toResponse(payments.save(entity));
     }
 
     @PatchMapping("/{id}/reconcile-cod")
-    public ResponseEntity<Payment> reconcileCod(@PathVariable long id) {
-        PaymentEntity entity = payments.findById(id).orElse(null);
-        if (entity == null) return ResponseEntity.notFound().build();
+    public PaymentResponse reconcileCod(@PathVariable long id) {
+        PaymentEntity entity = getPaymentEntity(id);
         if (!"COD".equals(entity.getMethod()) || !"COD_PENDING".equals(entity.getStatus())) {
-            return ResponseEntity.unprocessableEntity().build();
+            throw new BusinessRuleException("Chỉ đối soát được COD đang chờ.");
         }
         entity.setStatus("COD_RECONCILED");
-        return ResponseEntity.ok(toPayment(payments.save(entity)));
+        return toResponse(payments.save(entity));
     }
 
     @PostMapping("/{id}/refund")
-    public ResponseEntity<Payment> refund(@PathVariable long id) {
+    public PaymentResponse refund(@PathVariable long id) {
         return setStatus(id, "PAID", "REFUNDED");
     }
 
     @DeleteMapping("/{id}")
     public ResponseEntity<Void> deletePayment(@PathVariable long id) {
-        if (!payments.existsById(id)) return ResponseEntity.notFound().build();
+        if (!payments.existsById(id)) {
+            throw new ResourceNotFoundException("Không tìm thấy thanh toán: " + id);
+        }
         payments.deleteById(id);
         return ResponseEntity.noContent().build();
     }
 
-    private ResponseEntity<Payment> setStatus(long id, String expected, String next) {
-        PaymentEntity entity = payments.findById(id).orElse(null);
-        if (entity == null) return ResponseEntity.notFound().build();
-        if (!expected.equals(entity.getStatus())) return ResponseEntity.unprocessableEntity().build();
+    private PaymentEntity getPaymentEntity(long id) {
+        return payments.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy thanh toán: " + id));
+    }
+
+    private PaymentResponse setStatus(long id, String expected, String next) {
+        PaymentEntity entity = getPaymentEntity(id);
+        if (!expected.equals(entity.getStatus())) {
+            throw new BusinessRuleException("Không thể chuyển trạng thái thanh toán từ "
+                    + entity.getStatus() + " sang " + next + ".");
+        }
         entity.setStatus(next);
-        return ResponseEntity.ok(toPayment(payments.save(entity)));
+        return toResponse(payments.save(entity));
     }
-    private Payment toPayment(PaymentEntity entity) {
-        return new Payment(entity.getId(), entity.getDeliveryId(), entity.getCustomerId(), entity.getAmount(),
-                entity.getMethod(), entity.getStatus(), entity.getCreatedAt(), entity.getPaidAt());
+
+    private String normalizeMethod(String method) {
+        String normalized = method.trim().toUpperCase(Locale.ROOT);
+        if (!List.of("ONLINE", "COD").contains(normalized)) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    HttpStatus.BAD_REQUEST, "Phương thức thanh toán chỉ nhận ONLINE hoặc COD.");
+        }
+        return normalized;
     }
-    public record Payment(long id, long deliveryId, long customerId, BigDecimal amount, String method,
-            String status, Instant createdAt, Instant paidAt) {}
-    public record PaymentRequest(long deliveryId, BigDecimal amount, String method) {}
+
+    private long getCustomerIdForDelivery(long deliveryId) {
+        Map<?, ?> delivery = deliveryClient.get().uri("/api/deliveries/{id}", deliveryId)
+                .retrieve().body(Map.class);
+        if (delivery == null || !(delivery.get("customerId") instanceof Number customerId)) {
+            throw new BusinessRuleException("Không xác định được khách hàng của đơn giao hàng.");
+        }
+        return customerId.longValue();
+    }
+
+    private PaymentResponse toResponse(PaymentEntity entity) {
+        return new PaymentResponse(entity.getId(), entity.getDeliveryId(), entity.getCustomerId(),
+                entity.getAmount(), entity.getMethod(), entity.getStatus(), entity.getCreatedAt(), entity.getPaidAt());
+    }
 }
