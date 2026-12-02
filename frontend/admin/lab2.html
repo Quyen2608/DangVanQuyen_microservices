@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Lab 02 - Quản lý giao hàng</title>
+    <style>
+        :root { font-family: Arial, sans-serif; color: #1f2937; background: #f3f6fb; }
+        body { margin: 0; }
+        header { padding: 22px 5%; color: white; background: #183b67; }
+        header h1 { margin: 0 0 8px; }
+        main { max-width: 1200px; margin: 24px auto; padding: 0 16px; }
+        section, .toolbar { background: white; border-radius: 10px; padding: 18px; margin-bottom: 16px; box-shadow: 0 2px 8px #13294712; }
+        .toolbar, .controls, .actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+        input, select, button { padding: 9px 11px; border: 1px solid #cbd5e1; border-radius: 6px; }
+        button { cursor: pointer; color: white; background: #1769aa; border: 0; }
+        button.secondary { background: #526579; }
+        button.danger { background: #b42318; }
+        button:disabled { opacity: .5; cursor: default; }
+        table { width: 100%; border-collapse: collapse; margin-top: 12px; }
+        th, td { padding: 9px; border-bottom: 1px solid #e5e7eb; text-align: left; vertical-align: top; }
+        th { background: #f8fafc; }
+        td pre { max-width: 540px; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
+        .notice { min-height: 22px; color: #1769aa; }
+        .notice.error { color: #b42318; }
+        .muted { color: #64748b; font-size: .92rem; }
+        .login { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 14px; }
+        .login input { min-width: 190px; }
+        @media (max-width: 700px) { table { display: block; overflow-x: auto; } }
+    </style>
+</head>
+<body>
+<header>
+    <h1>Hệ thống quản lý vận chuyển - Lab 02</h1>
+    <div>Client · Admin · Customer · Delivery · Driver · Assignment · Payment · Employee</div>
+    <div class="login">
+        <input id="email" type="email" placeholder="Email">
+        <input id="password" type="password" placeholder="Mật khẩu">
+        <button id="client-login">Đăng nhập Client</button>
+        <button id="employee-login" class="secondary">Đăng nhập Admin</button>
+        <button id="logout" class="secondary" hidden>Đăng xuất</button>
+        <span id="session" class="muted"></span>
+    </div>
+</header>
+<main>
+    <section>
+        <div class="controls">
+            <label for="resource">Chức năng</label>
+            <select id="resource">
+                <option value="customers">Khách hàng</option>
+                <option value="deliveries">Đơn giao hàng</option>
+                <option value="drivers">Tài xế</option>
+                <option value="assignments">Phân công</option>
+                <option value="payments">Thanh toán/COD</option>
+                <option value="employees">Nhân viên</option>
+            </select>
+            <button id="refresh">Tải dữ liệu</button>
+            <button id="create">Thêm mới</button>
+            <button id="statistics" class="secondary">Thống kê tài xế</button>
+        </div>
+        <p id="notice" class="notice" role="status"></p>
+        <div id="results"></div>
+    </section>
+    <section>
+        <h2>Tra cứu vận đơn</h2>
+        <div class="controls">
+            <input id="tracking-code" placeholder="Mã vận đơn, ví dụ DLV...">
+            <button id="track">Tra cứu</button>
+        </div>
+        <pre id="tracking-result"></pre>
+    </section>
+    <p class="muted">Tài khoản demo mặc định: admin@delivery.local / admin12345. Phân vai trên trang chỉ phục vụ demo; không thay thế xác thực API ở môi trường production. Thanh toán online được mô phỏng.</p>
+</main>
+<script>
+    const services = {
+        customers: "http://localhost:8081/api/customers",
+        deliveries: "http://localhost:8082/api/deliveries",
+        drivers: "http://localhost:8083/api/drivers",
+        assignments: "http://localhost:8084/api/assignments",
+        payments: "http://localhost:8085/api/payments",
+        employees: "http://localhost:8086/api/employees"
+    };
+    const examples = {
+        customers: { name: "Nguyen Van A", phone: "0900000000", email: "a@example.com", address: "Ha Noi" },
+        deliveries: { customerId: 1, pickupAddress: "Ha Noi", deliveryAddress: "Da Nang", weight: 1.5 },
+        drivers: { name: "Tran Van B", phone: "0910000000", licenseNumber: "B123456", vehicleType: "Motorbike", vehiclePlate: "29A-12345", zones: ["Ha Noi"] },
+        assignments: { deliveryId: 1, driverId: 1 },
+        payments: { deliveryId: 1, amount: 20000, method: "COD" },
+        employees: { name: "Le Van C", email: "staff@example.com", phone: "0920000000", role: "STAFF", active: true, password: "password123" }
+    };
+    const headers = { "Content-Type": "application/json" };
+    const elements = {
+        resource: document.getElementById("resource"),
+        results: document.getElementById("results"),
+        notice: document.getElementById("notice")
+    };
+    let activeSession = null;
+    try { activeSession = JSON.parse(localStorage.getItem("lab2-session") || "null"); } catch { activeSession = null; }
+    renderSession();
+
+    async function api(url, options = {}) {
+        const response = await fetch(url, { ...options, headers: { ...headers, ...(options.headers || {}) } });
+        const text = await response.text();
+        let body = null;
+        try { body = text ? JSON.parse(text) : null; } catch { body = text; }
+        if (!response.ok) {
+            const detail = typeof body === "string" ? body : body && body.error ? body.error : response.statusText;
+            throw new Error(`${response.status}: ${detail}`);
+        }
+        return body;
+    }
+
+    function showNotice(message, error = false) {
+        elements.notice.textContent = message;
+        elements.notice.classList.toggle("error", error);
+    }
+
+    function renderSession() {
+        document.getElementById("session").textContent = activeSession
+            ? `Đang đăng nhập: ${activeSession.name} (${activeSession.role})` : "Chưa đăng nhập";
+        document.getElementById("logout").hidden = !activeSession;
+    }
+
+    async function login(path) {
+        const email = document.getElementById("email").value.trim();
+        const password = document.getElementById("password").value;
+        try {
+            activeSession = await api(path, { method: "POST", body: JSON.stringify({ email, password }) });
+            localStorage.setItem("lab2-session", JSON.stringify(activeSession));
+            renderSession();
+            showNotice("Đăng nhập thành công.");
+        } catch (error) { showNotice(error.message, true); }
+    }
+
+    function button(label, action, className = "") {
+        const result = document.createElement("button");
+        result.textContent = label;
+        if (className) result.className = className;
+        result.addEventListener("click", action);
+        return result;
+    }
+
+    function renderRows(resource, rows) {
+        elements.results.replaceChildren();
+        if (!Array.isArray(rows) || rows.length === 0) {
+            elements.results.textContent = "Chưa có dữ liệu.";
+            return;
+        }
+        const table = document.createElement("table");
+        const keys = Object.keys(rows[0]);
+        const head = table.createTHead().insertRow();
+        for (const key of keys) {
+            const cell = document.createElement("th");
+            cell.textContent = key;
+            head.appendChild(cell);
+        }
+        const actionHead = document.createElement("th");
+        actionHead.textContent = "Thao tác";
+        head.appendChild(actionHead);
+        const body = table.createTBody();
+        for (const row of rows) {
+            const tr = body.insertRow();
+            for (const key of keys) {
+                const td = tr.insertCell();
+                const pre = document.createElement("pre");
+                pre.textContent = row[key] == null ? "" : typeof row[key] === "object"
+                    ? JSON.stringify(row[key]) : String(row[key]);
+                td.appendChild(pre);
+            }
+            const actions = tr.insertCell();
+            actions.className = "actions";
+            if (resource !== "assignments") actions.appendChild(button("Sửa", () => editRecord(resource, row)));
+            if (resource === "assignments" && row.status === "ASSIGNED") {
+                actions.appendChild(button("Đổi tài xế", () => changeDriver(row)));
+                actions.appendChild(button("Đã giao", () => updateResult(row, "DELIVERED")));
+                actions.appendChild(button("Giao thất bại", () => updateResult(row, "FAILED"), "secondary"));
+            }
+            if (resource === "payments" && row.status === "PENDING" && row.method === "ONLINE") {
+                actions.appendChild(button("Mô phỏng thanh toán", () => paymentAction(row.id, "simulate-online")));
+            }
+            if (resource === "payments" && row.status === "COD_PENDING") {
+                actions.appendChild(button("Đối soát COD", () => paymentAction(row.id, "reconcile-cod")));
+            }
+            if (resource === "payments" && row.status === "PAID") {
+                actions.appendChild(button("Hoàn tiền", () => paymentAction(row.id, "refund"), "secondary"));
+            }
+            if (resource === "deliveries" && row.status === "DELIVERED") {
+                actions.appendChild(button("Đánh giá", () => rateDelivery(row)));
+            }
+            actions.appendChild(button("Xóa", () => deleteRecord(resource, row.id), "danger"));
+        }
+        elements.results.appendChild(table);
+    }
+
+    async function load() {
+        const resource = elements.resource.value;
+        try {
+            const rows = await api(services[resource]);
+            renderRows(resource, rows);
+            showNotice(`Đã tải ${rows.length} bản ghi.`);
+        } catch (error) { showNotice(error.message, true); }
+    }
+
+    async function createRecord() {
+        const resource = elements.resource.value;
+        const raw = window.prompt("Nhập dữ liệu JSON:", JSON.stringify(examples[resource], null, 2));
+        if (raw === null) return;
+        try {
+            const data = JSON.parse(raw);
+            if (resource === "customers" && data.password) {
+                await api(`${services.customers}/register`, { method: "POST", body: JSON.stringify(data) });
+            } else {
+                await api(services[resource], { method: "POST", body: JSON.stringify(data) });
+            }
+            showNotice("Tạo dữ liệu thành công.");
+            await load();
+        } catch (error) { showNotice(error instanceof SyntaxError ? "JSON không hợp lệ." : error.message, true); }
+    }
+
+    async function editRecord(resource, row) {
+        const raw = window.prompt("Cập nhật dữ liệu JSON:", JSON.stringify(row, null, 2));
+        if (raw === null) return;
+        try {
+            const data = JSON.parse(raw);
+            delete data.id;
+            delete data.trackingCode;
+            delete data.status;
+            delete data.createdAt;
+            delete data.history;
+            await api(`${services[resource]}/${row.id}`, { method: "PUT", body: JSON.stringify(data) });
+            await load();
+            showNotice("Cập nhật thành công.");
+        } catch (error) { showNotice(error instanceof SyntaxError ? "JSON không hợp lệ." : error.message, true); }
+    }
+
+    async function deleteRecord(resource, id) {
+        if (!window.confirm("Bạn có chắc muốn xóa bản ghi này?")) return;
+        try {
+            await api(`${services[resource]}/${id}`, { method: "DELETE" });
+            await load();
+            showNotice("Đã xóa bản ghi.");
+        } catch (error) { showNotice(error.message, true); }
+    }
+
+    async function updateResult(row, status) {
+        try {
+            await api(`${services.assignments}/${row.id}/result`, {
+                method: "PATCH", body: JSON.stringify({ status })
+            });
+            await load();
+            showNotice("Đã cập nhật kết quả giao.");
+        } catch (error) { showNotice(error.message, true); }
+    }
+
+    async function changeDriver(row) {
+        const driverId = Number(window.prompt("Nhập mã tài xế mới:"));
+        if (!Number.isInteger(driverId) || driverId < 1) return;
+        try {
+            await api(`${services.assignments}/${row.id}/driver`, {
+                method: "PUT", body: JSON.stringify({ driverId })
+            });
+            await load();
+            showNotice("Đã đổi tài xế.");
+        } catch (error) { showNotice(error.message, true); }
+    }
+
+    async function paymentAction(id, action) {
+        if (action === "refund" && !window.confirm("Bạn có chắc muốn hoàn tiền giao dịch này?")) return;
+        try {
+            const method = action === "simulate-online" || action === "refund" ? "POST" : "PATCH";
+            await api(`${services.payments}/${id}/${action}`, { method });
+            await load();
+            showNotice("Đã cập nhật thanh toán.");
+        } catch (error) { showNotice(error.message, true); }
+    }
+
+    async function rateDelivery(delivery) {
+        const score = Number(window.prompt("Chấm điểm từ 1 đến 5:", "5"));
+        if (!Number.isInteger(score) || score < 1 || score > 5) return;
+        const comment = window.prompt("Nhận xét (không bắt buộc):", "") || "";
+        try {
+            await api(`${services.deliveries}/${delivery.id}/ratings`, {
+                method: "POST",
+                body: JSON.stringify({ customerId: delivery.customerId, driverId: null, score, comment })
+            });
+            showNotice("Cảm ơn bạn đã đánh giá.");
+        } catch (error) { showNotice(error.message, true); }
+    }
+
+    document.getElementById("client-login").addEventListener("click", () => login(`${services.customers}/login`));
+    document.getElementById("employee-login").addEventListener("click", () => login(`${services.employees}/login`));
+    document.getElementById("logout").addEventListener("click", () => {
+        activeSession = null;
+        localStorage.removeItem("lab2-session");
+        renderSession();
+        showNotice("Đã đăng xuất.");
+    });
+    document.getElementById("refresh").addEventListener("click", load);
+    document.getElementById("create").addEventListener("click", createRecord);
+    document.getElementById("resource").addEventListener("change", load);
+    document.getElementById("statistics").addEventListener("click", async () => {
+        try {
+            const rows = await api(`${services.assignments}/statistics/drivers`);
+            renderRows("statistics", rows);
+            showNotice("Thống kê kết quả giao theo tài xế.");
+        } catch (error) { showNotice(error.message, true); }
+    });
+    document.getElementById("track").addEventListener("click", async () => {
+        const code = document.getElementById("tracking-code").value.trim();
+        if (!code) return;
+        try {
+            const result = await api(`${services.deliveries}/tracking/${encodeURIComponent(code)}`);
+            document.getElementById("tracking-result").textContent = JSON.stringify(result, null, 2);
+        } catch (error) { document.getElementById("tracking-result").textContent = error.message; }
+    });
+    load();
+</script>
+</body>
+</html>

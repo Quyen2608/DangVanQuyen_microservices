@@ -1,0 +1,414 @@
+{
+  "info": {
+    "_postman_id": "8fd1e929-b8fc-4dc7-a4a6-17e5f4955e46",
+    "name": "Lab 2 - Customer and Delivery",
+    "description": "Run requests in order against Customer Service (8081) and Delivery Service (8082). The flow creates a customer and delivery; remove the completed test records from the lab2_* tables after the run if they are not needed.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "customerBase", "value": "http://localhost:8081" },
+    { "key": "deliveryBase", "value": "http://localhost:8082" },
+    { "key": "customerEmail", "value": "" },
+    { "key": "customerId", "value": "" },
+    { "key": "deliveryId", "value": "" },
+    { "key": "trackingCode", "value": "" },
+    { "key": "pendingDeliveryId", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "Customer - Register",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const email = `lab2-${pm.variables.replaceIn('{{$guid}}')}@example.com`;",
+              "pm.collectionVariables.set('customerEmail', email);"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Created customer', () => pm.response.to.have.status(201));",
+              "pm.collectionVariables.set('customerId', pm.response.json().id);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"name\":\"Lab 2 Test Customer\",\"phone\":\"0901234567\",\"email\":\"{{customerEmail}}\",\"address\":\"1 Test Street\",\"password\":\"TestPass123\"}",
+          "options": { "raw": { "language": "json" } }
+        },
+        "url": "{{customerBase}}/api/customers/register"
+      }
+    },
+    {
+      "name": "Customer - Login",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": ["pm.test('Login succeeds', () => pm.response.to.have.status(200));"]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"email\":\"{{customerEmail}}\",\"password\":\"TestPass123\"}",
+          "options": { "raw": { "language": "json" } }
+        },
+        "url": "{{customerBase}}/api/customers/login"
+      }
+    },
+    {
+      "name": "Customer - List",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": ["pm.test('Customer list returned', () => pm.response.to.have.status(200));"]
+          }
+        }
+      ],
+      "request": { "method": "GET", "url": "{{customerBase}}/api/customers" }
+    },
+    {
+      "name": "Customer - Get by ID",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": ["pm.test('Customer found', () => pm.response.to.have.status(200));"]
+          }
+        }
+      ],
+      "request": { "method": "GET", "url": "{{customerBase}}/api/customers/{{customerId}}" }
+    },
+    {
+      "name": "Customer - Update",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": ["pm.test('Customer updated', () => pm.response.to.have.status(200));"]
+          }
+        }
+      ],
+      "request": {
+        "method": "PUT",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"name\":\"Lab 2 Test Customer Updated\",\"phone\":\"0901234567\",\"email\":\"{{customerEmail}}\",\"address\":\"2 Test Street\"}",
+          "options": { "raw": { "language": "json" } }
+        },
+        "url": "{{customerBase}}/api/customers/{{customerId}}"
+      }
+    },
+    {
+      "name": "Customer - Add Address",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": ["pm.test('Address added', () => pm.response.to.have.status(201));"]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"address\":\"3 Test Street\"}",
+          "options": { "raw": { "language": "json" } }
+        },
+        "url": "{{customerBase}}/api/customers/{{customerId}}/addresses"
+      }
+    },
+    {
+      "name": "Customer - Remove Added Address",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": ["pm.test('Address removed', () => pm.response.to.have.status(200));"]
+          }
+        }
+      ],
+      "request": {
+        "method": "DELETE",
+        "url": "{{customerBase}}/api/customers/{{customerId}}/addresses/1"
+      }
+    },
+    {
+      "name": "Customer - Reject Duplicate Email",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": ["pm.test('Duplicate email rejected', () => pm.response.to.have.status(409));"]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"name\":\"Duplicate Customer\",\"phone\":\"0900000000\",\"email\":\"{{customerEmail}}\",\"address\":\"Another Street\",\"password\":\"TestPass123\"}",
+          "options": { "raw": { "language": "json" } }
+        },
+        "url": "{{customerBase}}/api/customers/register"
+      }
+    },
+    {
+      "name": "Delivery - List",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": ["pm.test('Delivery list returned', () => pm.response.to.have.status(200));"]
+          }
+        }
+      ],
+      "request": { "method": "GET", "url": "{{deliveryBase}}/api/deliveries" }
+    },
+    {
+      "name": "Delivery - Create",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Delivery created', () => pm.response.to.have.status(201));",
+              "const delivery = pm.response.json();",
+              "pm.collectionVariables.set('deliveryId', delivery.id);",
+              "pm.collectionVariables.set('trackingCode', delivery.trackingCode);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"customerId\":{{customerId}},\"pickupAddress\":\"1 Test Street\",\"deliveryAddress\":\"2 Test Street\",\"weight\":2.5}",
+          "options": { "raw": { "language": "json" } }
+        },
+        "url": "{{deliveryBase}}/api/deliveries"
+      }
+    },
+    {
+      "name": "Delivery - Get by ID",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": ["pm.test('Delivery found', () => pm.response.to.have.status(200));"]
+          }
+        }
+      ],
+      "request": { "method": "GET", "url": "{{deliveryBase}}/api/deliveries/{{deliveryId}}" }
+    },
+    {
+      "name": "Delivery - Track",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": ["pm.test('Tracking code found', () => pm.response.to.have.status(200));"]
+          }
+        }
+      ],
+      "request": { "method": "GET", "url": "{{deliveryBase}}/api/deliveries/tracking/{{trackingCode}}" }
+    },
+    {
+      "name": "Delivery - Update Pending",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": ["pm.test('Pending delivery updated', () => pm.response.to.have.status(200));"]
+          }
+        }
+      ],
+      "request": {
+        "method": "PUT",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"customerId\":{{customerId}},\"pickupAddress\":\"Updated pickup\",\"deliveryAddress\":\"Updated delivery\",\"weight\":3}",
+          "options": { "raw": { "language": "json" } }
+        },
+        "url": "{{deliveryBase}}/api/deliveries/{{deliveryId}}"
+      }
+    },
+    {
+      "name": "Delivery - Mark Delivered",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": ["pm.test('Delivery status changed', () => pm.response.to.have.status(200));"]
+          }
+        }
+      ],
+      "request": {
+        "method": "PATCH",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"status\":\"DELIVERED\",\"note\":\"Postman Lab 2 test\"}",
+          "options": { "raw": { "language": "json" } }
+        },
+        "url": "{{deliveryBase}}/api/deliveries/{{deliveryId}}/status"
+      }
+    },
+    {
+      "name": "Delivery - Add Rating",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": ["pm.test('Rating created', () => pm.response.to.have.status(201));"]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"customerId\":{{customerId}},\"score\":5,\"comment\":\"Postman Lab 2 test\"}",
+          "options": { "raw": { "language": "json" } }
+        },
+        "url": "{{deliveryBase}}/api/deliveries/{{deliveryId}}/ratings"
+      }
+    },
+    {
+      "name": "Delivery - Get Rating",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": ["pm.test('Rating found', () => pm.response.to.have.status(200));"]
+          }
+        }
+      ],
+      "request": { "method": "GET", "url": "{{deliveryBase}}/api/deliveries/{{deliveryId}}/ratings" }
+    },
+    {
+      "name": "Delivery - Reject Duplicate Rating",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": ["pm.test('Duplicate rating rejected', () => pm.response.to.have.status(409));"]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"customerId\":{{customerId}},\"score\":4,\"comment\":\"Duplicate test\"}",
+          "options": { "raw": { "language": "json" } }
+        },
+        "url": "{{deliveryBase}}/api/deliveries/{{deliveryId}}/ratings"
+      }
+    },
+    {
+      "name": "Delivery - Reject Status Change After Delivery",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": ["pm.test('Completed delivery cannot change status', () => pm.response.to.have.status(422));"]
+          }
+        }
+      ],
+      "request": {
+        "method": "PATCH",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"status\":\"IN_TRANSIT\",\"note\":\"Expected rejection\"}",
+          "options": { "raw": { "language": "json" } }
+        },
+        "url": "{{deliveryBase}}/api/deliveries/{{deliveryId}}/status"
+      }
+    },
+    {
+      "name": "Delivery - Create Pending for Delete",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Pending delivery created', () => pm.response.to.have.status(201));",
+              "pm.collectionVariables.set('pendingDeliveryId', pm.response.json().id);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"customerId\":{{customerId}},\"pickupAddress\":\"Delete test pickup\",\"deliveryAddress\":\"Delete test drop-off\",\"weight\":1}",
+          "options": { "raw": { "language": "json" } }
+        },
+        "url": "{{deliveryBase}}/api/deliveries"
+      }
+    },
+    {
+      "name": "Delivery - Delete Pending",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": ["pm.test('Pending delivery deleted', () => pm.response.to.have.status(204));"]
+          }
+        }
+      ],
+      "request": {
+        "method": "DELETE",
+        "url": "{{deliveryBase}}/api/deliveries/{{pendingDeliveryId}}"
+      }
+    }
+  ]
+}

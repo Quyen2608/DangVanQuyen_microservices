@@ -1,0 +1,103 @@
+# Lab 1 và Lab 2 - Quản lý vận chuyển/giao hàng
+
+Repository được sắp xếp theo cấu trúc `backend/` và `frontend/` như sơ đồ dự án:
+
+```text
+backend/
+├── product-service/       # Lab 1 Product + Lab 2 Customer
+├── order-service/         # Lab 1 Order + Lab 2 Delivery
+├── assignment-service/
+├── driver-service/
+├── employee-service/
+├── payment-service/
+├── delivery-management/   # Ứng dụng Spring Boot đơn khối bổ sung
+└── support/
+    ├── database/
+    ├── docs/
+    ├── docker/
+    └── postman/
+frontend/
+├── admin/                 # Giao diện quản lý Lab 2
+└── client/                # Giao diện Lab 1
+```
+
+Trong hai service chính, mã Lab 2 theo các layer Java như trong sơ đồ:
+
+```text
+product-service/src/main/java/com/example/customerservice/
+├── config/
+├── controller/
+├── entity/
+├── repository/
+└── service/
+
+order-service/src/main/java/com/example/deliveryservice/
+├── controller/
+├── entity/
+├── repository/
+└── service/
+```
+
+Các package Lab 1 cũ `product_service` và `order_service` được giữ riêng để không làm hỏng bài Lab 1.
+
+## Lab 1
+
+- Product Service: cổng `8081`, API `/api/products`.
+- Order Service: cổng `8082`, API `/api/orders`; gọi Product Service qua HTTP.
+- Giao diện client: mở [frontend/client/index.html](./frontend/client/index.html) bằng Live Server.
+
+Chạy Product Service:
+
+```powershell
+Set-Location D:\DangVanQuyen_microservices\backend\product-service
+.\mvnw.cmd spring-boot:run "-Dspring-boot.run.main-class=product_service.ProductServiceApplication"
+```
+
+Chạy Order Service trong terminal khác:
+
+```powershell
+Set-Location D:\DangVanQuyen_microservices\backend\order-service
+.\mvnw.cmd spring-boot:run "-Dspring-boot.run.main-class=order_service.OrderServiceApplication"
+```
+
+## Lab 2 - Sáu microservice
+
+| Service | Thư mục | Port | Database |
+| --- | --- | ---: | --- |
+| Customer | `backend/product-service` | 8081 | `deliverymanagementdb` |
+| Delivery | `backend/order-service` | 8082 | `deliverymanagementdb` |
+| Driver | `backend/driver-service` | 8083 | `driver_db` |
+| Assignment | `backend/assignment-service` | 8084 | `assignment_db` |
+| Payment | `backend/payment-service` | 8085 | `payment_db` |
+| Employee | `backend/employee-service` | 8086 | `employee_db` |
+
+Yêu cầu Java 21. Mỗi service có Maven Wrapper. Chạy `.\mvnw.cmd spring-boot:run` tại thư mục service tương ứng; hai module Product và Order chọn Customer/Delivery làm main class mặc định cho Lab 2.
+
+Mở [giao diện quản lý Lab 2](./frontend/admin/lab2.html) bằng Live Server. Giao diện có đăng nhập demo, CRUD, tạo/theo dõi/hủy đơn, phân công tài xế, cập nhật kết quả giao, đánh giá, thống kê, thanh toán mô phỏng và đối soát COD.
+
+Tài khoản Admin demo mặc định: `admin@delivery.local` / `admin12345`. Đổi bằng `DEMO_ADMIN_EMAIL` và `DEMO_ADMIN_PASSWORD` trước khi dùng chung. Phân vai giao diện chỉ phục vụ demo; API chưa có middleware phân quyền. Không tích hợp cổng thanh toán thật.
+
+## MySQL
+
+Customer và Delivery dùng chung database `deliverymanagementdb`; các bảng Lab 2 có tiền tố `lab2_` để không va chạm với bảng của ứng dụng đơn khối. Các service Driver, Assignment, Payment và Employee dùng database riêng.
+
+Với XAMPP/MySQL local, khởi động database, thay hai giá trị `REPLACE_WITH_...` trong [script cấp quyền](./backend/support/database/lab2-customer-delivery.sql) bằng mật khẩu riêng rồi chạy script bằng tài khoản quản trị. Trước khi chạy từng service, đặt biến `CUSTOMER_DB_PASSWORD`, `DELIVERY_DB_PASSWORD` tương ứng bằng đúng mật khẩu vừa chọn. Các service Driver, Assignment, Payment và Employee dùng biến cùng tên được khai báo trong `backend/.env.example`. Không đưa mật khẩu thật vào GitHub.
+
+Có thể dùng Docker Compose thay cho MySQL local. Chạy từ thư mục `backend`:
+
+```powershell
+Set-Location D:\DangVanQuyen_microservices\backend
+Copy-Item .env.example .env
+# Sửa các giá trị placeholder trong .env trước khi chạy
+docker compose up -d
+```
+
+Không chạy container Compose cùng lúc với MySQL local đang chiếm cổng 3306. File `.env` chứa cấu hình local và đã bị Git bỏ qua; không tải file này lên GitHub. Chỉ chia sẻ file mẫu `.env.example`, sau khi kiểm tra không có mật khẩu thật. Spring Boot không tự đọc file `.env`; cần đặt các biến database trong terminal trước khi chạy service.
+
+## Tài liệu và kiểm thử
+
+- Báo cáo Lab 2: [backend/support/docs/lab2-analysis-report.md](./backend/support/docs/lab2-analysis-report.md).
+- Postman collection: [backend/support/postman/lab2-customer-delivery.postman_collection.json](./backend/support/postman/lab2-customer-delivery.postman_collection.json). Import và chạy tuần tự sau khi hai service cùng database hoạt động. Collection tạo dữ liệu thử mới; xóa các bản ghi `lab2_*` nếu không cần giữ lại.
+- SQL thiết lập MySQL: [backend/support/database/](./backend/support/database/).
+
+Chạy `.\mvnw.cmd clean test` riêng trong thư mục từng service. Các kiểm thử service dùng H2 trong bộ nhớ. Ứng dụng Spring Boot đơn khối Java 17 nằm ở [backend/delivery-management/](./backend/delivery-management/); hướng dẫn riêng ở [README](./backend/delivery-management/README.md).
