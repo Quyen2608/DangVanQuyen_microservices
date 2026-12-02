@@ -4,18 +4,26 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
 import com.example.customerservice.config.PasswordHasher;
+import com.example.customerservice.dto.AddressRequest;
+import com.example.customerservice.dto.CustomerRequest;
+import com.example.customerservice.dto.CustomerResponse;
+import com.example.customerservice.dto.LoginRequest;
+import com.example.customerservice.dto.LoginResponse;
+import com.example.customerservice.dto.RegistrationRequest;
 import com.example.customerservice.entity.CustomerEntity;
+import com.example.customerservice.exception.ConflictException;
+import com.example.customerservice.exception.ResourceNotFoundException;
 import com.example.customerservice.service.CustomerService;
+
+import jakarta.validation.Valid;
 
 @RestController
 @RequestMapping("/api/customers")
-@CrossOrigin(origins = "*")
-@Transactional
 public class CustomerController {
     private final CustomerService customers;
 
@@ -24,115 +32,97 @@ public class CustomerController {
     }
 
     @GetMapping
-    public List<Customer> getCustomers(@RequestParam(required = false) String q) {
+    public List<CustomerResponse> getCustomers(@RequestParam(required = false) String q) {
         return customers.findAll().stream()
                 .filter(customer -> q == null || q.isBlank()
                         || customer.getName().toLowerCase(Locale.ROOT).contains(q.toLowerCase(Locale.ROOT))
                         || customer.getPhone().contains(q)
                         || customer.getEmail().toLowerCase(Locale.ROOT).contains(q.toLowerCase(Locale.ROOT)))
                 .sorted(Comparator.comparing(CustomerEntity::getId))
-                .map(this::toCustomer).toList();
+                .map(this::toResponse).toList();
     }
 
     @GetMapping("/{id}")
-    public ResponseEntity<Customer> getCustomer(@PathVariable long id) {
-        return customers.findById(id).map(this::toCustomer).map(ResponseEntity::ok)
-                .orElseGet(() -> ResponseEntity.notFound().build());
+    public CustomerResponse getCustomer(@PathVariable long id) {
+        return customers.findById(id).map(this::toResponse)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy khách hàng: " + id));
     }
 
     @PostMapping
-    public ResponseEntity<Customer> createCustomer(@RequestBody CustomerRequest request) {
-        if (!isValid(request)) return ResponseEntity.badRequest().build();
-        if (customers.findByEmailIgnoreCase(request.email().trim()).isPresent()) {
-            return ResponseEntity.status(409).build();
-        }
+    public ResponseEntity<CustomerResponse> createCustomer(@Valid @RequestBody CustomerRequest request) {
+        ensureEmailAvailable(request.email(), null);
         CustomerEntity entity = customers.create(request.name().trim(), request.phone().trim(),
                 request.email().trim(), request.address().trim(), null);
-        return ResponseEntity.status(201).body(toCustomer(entity));
+        return ResponseEntity.status(HttpStatus.CREATED).body(toResponse(entity));
     }
 
     @PostMapping("/register")
-    public ResponseEntity<?> register(@RequestBody RegistrationRequest request) {
-        if (request == null || !isValid(new CustomerRequest(request.name(), request.phone(),
-                request.email(), request.address())) || request.password() == null || request.password().length() < 8) {
-            return ResponseEntity.badRequest().body("Thông tin không hợp lệ hoặc mật khẩu dưới 8 ký tự.");
-        }
-        if (customers.findByEmailIgnoreCase(request.email().trim()).isPresent()) {
-            return ResponseEntity.status(409).body("Email đã được đăng ký.");
-        }
+    public ResponseEntity<CustomerResponse> register(@Valid @RequestBody RegistrationRequest request) {
+        ensureEmailAvailable(request.email(), null);
         CustomerEntity entity = customers.create(request.name().trim(), request.phone().trim(),
                 request.email().trim(), request.address().trim(), PasswordHasher.hash(request.password()));
-        return ResponseEntity.status(201).body(toCustomer(entity));
+        return ResponseEntity.status(HttpStatus.CREATED).body(toResponse(entity));
     }
 
     @PostMapping("/login")
-    public ResponseEntity<?> login(@RequestBody LoginRequest request) {
-        if (request == null || request.email() == null || request.password() == null) {
-            return ResponseEntity.badRequest().build();
-        }
+    public ResponseEntity<LoginResponse> login(@Valid @RequestBody LoginRequest request) {
         return customers.findByEmailIgnoreCase(request.email().trim())
                 .filter(customer -> PasswordHasher.matches(request.password(), customer.getPasswordHash()))
-                .<ResponseEntity<?>>map(customer -> ResponseEntity.ok(
+                .map(customer -> ResponseEntity.ok(
                         new LoginResponse(customer.getId(), customer.getName(), customer.getEmail(), "CLIENT")))
-                .orElseGet(() -> ResponseEntity.status(401).body("Email hoặc mật khẩu không đúng."));
+                .orElseThrow(() -> new org.springframework.web.server.ResponseStatusException(
+                        HttpStatus.UNAUTHORIZED, "Email hoặc mật khẩu không đúng."));
     }
 
     @PutMapping("/{id}")
-    public ResponseEntity<Customer> updateCustomer(@PathVariable long id, @RequestBody CustomerRequest request) {
-        if (!isValid(request)) return ResponseEntity.badRequest().build();
-        CustomerEntity entity = customers.findById(id).orElse(null);
-        if (entity == null) return ResponseEntity.notFound().build();
-        if (customers.findByEmailIgnoreCase(request.email().trim())
-                .filter(existing -> !existing.getId().equals(id)).isPresent()) {
-            return ResponseEntity.status(409).build();
-        }
+    public CustomerResponse updateCustomer(@PathVariable long id, @Valid @RequestBody CustomerRequest request) {
+        CustomerEntity entity = customers.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy khách hàng: " + id));
+        ensureEmailAvailable(request.email(), id);
         entity = customers.update(entity, request.name().trim(), request.phone().trim(),
                 request.email().trim(), request.address().trim());
-        return ResponseEntity.ok(toCustomer(entity));
+        return toResponse(entity);
     }
 
     @DeleteMapping("/{id}")
     public ResponseEntity<Void> deleteCustomer(@PathVariable long id) {
-        if (!customers.deleteById(id)) return ResponseEntity.notFound().build();
+        if (!customers.deleteById(id)) {
+            throw new ResourceNotFoundException("Không tìm thấy khách hàng: " + id);
+        }
         return ResponseEntity.noContent().build();
     }
 
     @PostMapping("/{id}/addresses")
-    public ResponseEntity<Customer> addAddress(@PathVariable long id, @RequestBody AddressRequest request) {
-        CustomerEntity entity = customers.findById(id).orElse(null);
-        if (entity == null) return ResponseEntity.notFound().build();
-        if (request == null || request.address() == null || request.address().isBlank()) {
-            return ResponseEntity.badRequest().build();
-        }
+    public ResponseEntity<CustomerResponse> addAddress(
+            @PathVariable long id, @Valid @RequestBody AddressRequest request) {
+        CustomerEntity entity = customers.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy khách hàng: " + id));
         entity.getAddresses().add(request.address().trim());
-        return ResponseEntity.status(201).body(toCustomer(customers.save(entity)));
+        return ResponseEntity.status(HttpStatus.CREATED).body(toResponse(customers.save(entity)));
     }
 
     @DeleteMapping("/{id}/addresses/{index}")
-    public ResponseEntity<Customer> removeAddress(@PathVariable long id, @PathVariable int index) {
-        CustomerEntity entity = customers.findById(id).orElse(null);
-        if (entity == null) return ResponseEntity.notFound().build();
-        if (index < 0 || index >= entity.getAddresses().size()) return ResponseEntity.badRequest().build();
+    public CustomerResponse removeAddress(@PathVariable long id, @PathVariable int index) {
+        CustomerEntity entity = customers.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy khách hàng: " + id));
+        if (index < 0 || index >= entity.getAddresses().size()) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    HttpStatus.BAD_REQUEST, "Vị trí địa chỉ không hợp lệ.");
+        }
         entity.getAddresses().remove(index);
-        return ResponseEntity.ok(toCustomer(customers.save(entity)));
+        return toResponse(customers.save(entity));
     }
 
-    private boolean isValid(CustomerRequest request) {
-        return request != null && hasText(request.name()) && hasText(request.phone())
-                && hasText(request.email()) && request.email().contains("@") && hasText(request.address());
+    private void ensureEmailAvailable(String email, Long currentCustomerId) {
+        customers.findByEmailIgnoreCase(email.trim())
+                .filter(existing -> !existing.getId().equals(currentCustomerId))
+                .ifPresent(existing -> {
+                    throw new ConflictException("Email đã được đăng ký.");
+                });
     }
 
-    private boolean hasText(String value) { return value != null && !value.isBlank(); }
-
-    private Customer toCustomer(CustomerEntity entity) {
-        return new Customer(entity.getId(), entity.getName(), entity.getPhone(), entity.getEmail(),
-                entity.getAddress(), entity.getAddresses());
+    private CustomerResponse toResponse(CustomerEntity entity) {
+        return new CustomerResponse(entity.getId(), entity.getName(), entity.getPhone(), entity.getEmail(),
+                entity.getAddress(), List.copyOf(entity.getAddresses()));
     }
-
-    public record Customer(long id, String name, String phone, String email, String address, List<String> addresses) {}
-    public record CustomerRequest(String name, String phone, String email, String address) {}
-    public record RegistrationRequest(String name, String phone, String email, String address, String password) {}
-    public record LoginRequest(String email, String password) {}
-    public record LoginResponse(long id, String name, String email, String role) {}
-    public record AddressRequest(String address) {}
 }

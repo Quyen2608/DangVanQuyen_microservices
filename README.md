@@ -101,3 +101,20 @@ Không chạy container Compose cùng lúc với MySQL local đang chiếm cổn
 - SQL thiết lập MySQL: [backend/support/database/](./backend/support/database/).
 
 Chạy `.\mvnw.cmd clean test` riêng trong thư mục từng service. Các kiểm thử service dùng H2 trong bộ nhớ. Ứng dụng Spring Boot đơn khối Java 17 nằm ở [backend/delivery-management/](./backend/delivery-management/); hướng dẫn riêng ở [README](./backend/delivery-management/README.md).
+
+## Lab 3 - Giao tiếp Microservices và ReactJS
+
+Lab 3 tiếp tục trên nhánh `DangVanQuyen_microservice_lab03`, sử dụng quy trình giao hàng giữa Customer Service (8081) và Delivery Service (8082). Delivery Service xác minh khách hàng bằng RestClient trước khi tạo hoặc cập nhật đơn; API sử dụng DTO, validation và lỗi JSON thống nhất. Các service cho phép CORS từ `http://localhost:5173` theo cấu hình tập trung.
+
+Tạo dữ liệu thử bằng [backend/support/database/lab3-sample-data.sql](./backend/support/database/lab3-sample-data.sql) sau khi hai service đã khởi động ít nhất một lần để tạo bảng. Script có thể chạy lại và thêm 5 khách hàng cùng 5 đơn giao thử.
+
+Chạy frontend ReactJS:
+
+```powershell
+Set-Location D:\DangVanQuyen_microservices\frontend
+Copy-Item .env.example .env
+npm install
+npm run dev
+```
+
+Mở địa chỉ `http://localhost:5173`. Trang `/` tạo đơn giao hàng, `/track` tra cứu vận đơn; `/admin` hiển thị tổng quan. Admin có CRUD khách hàng, đơn giao hàng, tài xế, phân công, thanh toán/COD và nhân viên; các nghiệp vụ cập nhật trạng thái dùng API tương ứng. Cấu hình URL của cả sáu service nằm trong `frontend/.env.example`; có thể đổi theo môi trường chạy.
