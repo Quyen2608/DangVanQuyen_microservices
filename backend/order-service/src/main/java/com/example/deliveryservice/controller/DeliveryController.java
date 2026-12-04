@@ -23,7 +23,8 @@ import jakarta.validation.Valid;
 @RequestMapping("/api/deliveries")
 public class DeliveryController {
     private static final List<String> STATUSES =
-            List.of("PENDING", "ASSIGNED", "PICKED_UP", "IN_TRANSIT", "DELIVERED", "CANCELLED", "FAILED");
+            List.of("PENDING", "ASSIGNMENT_PENDING", "ASSIGNED", "PICKED_UP", "IN_TRANSIT",
+                    "DELIVERED", "CANCELLED", "FAILED");
 
     private final DeliveryService deliveries;
 
