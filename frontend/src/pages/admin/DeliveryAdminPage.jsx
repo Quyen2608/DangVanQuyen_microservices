@@ -4,7 +4,7 @@ import { customerService } from "../../services/customerService.js";
 import { deliveryService } from "../../services/deliveryService.js";
 
 const blankDelivery = { customerId: "", pickupAddress: "", deliveryAddress: "", weight: "1" };
-const statuses = ["PENDING", "ASSIGNED", "PICKED_UP", "IN_TRANSIT", "DELIVERED", "CANCELLED", "FAILED"];
+const statuses = ["PENDING", "ASSIGNMENT_PENDING", "ASSIGNED", "PICKED_UP", "IN_TRANSIT", "DELIVERED", "CANCELLED", "FAILED"];
 
 export default function DeliveryAdminPage() {
   const [deliveries, setDeliveries] = useState([]);

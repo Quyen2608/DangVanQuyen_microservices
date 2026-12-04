@@ -118,3 +118,37 @@ npm run dev
 ```
 
 Mở địa chỉ `http://localhost:5173`. Trang `/` tạo đơn giao hàng, `/track` tra cứu vận đơn; `/admin` hiển thị tổng quan. Admin có CRUD khách hàng, đơn giao hàng, tài xế, phân công, thanh toán/COD và nhân viên; các nghiệp vụ cập nhật trạng thái dùng API tương ứng. Cấu hình URL của cả sáu service nằm trong `frontend/.env.example`; có thể đổi theo môi trường chạy.
+
+## Lab 4 - Giao tiếp bất đồng bộ với RabbitMQ
+
+Lab 4 tiếp tục trên nhánh `DangVanQuyen_microservice_lab04`. Delivery Service (`8082`) có endpoint so sánh xử lý đồng bộ và `@Async`, cùng hai ví dụ gửi message String/JSON qua RabbitMQ. Khi tạo đơn giao hàng thật, Delivery Service phát sự kiện JSON sau khi transaction lưu đơn đã commit; Assignment Service nhận sự kiện, xác minh đơn qua RestClient, rồi phân công tài xế đang hoạt động và cập nhật trạng thái đơn. Nếu chưa có tài xế phù hợp, trạng thái đơn chuyển thành `ASSIGNMENT_PENDING` để quản trị viên xử lý sau.
+
+RabbitMQ cần chạy trên máy cục bộ tại cổng AMQP `5672`; giao diện quản trị mặc định ở `http://localhost:15672` (đăng nhập mặc định `guest` / `guest`, chỉ dùng trên máy local). Có thể chạy RabbitMQ từ PowerShell bằng lệnh sau và để terminal mở:
+
+```powershell
+Set-Location "C:\Program Files\RabbitMQ Server\rabbitmq_server-4.4.1\sbin"
+.\rabbitmq-server.bat
+```
+
+RabbitMQ Management Plugin cung cấp giao diện theo dõi Queue, Exchange, Binding và message. Các thông tin kết nối có thể đổi qua `RABBITMQ_HOST`, `RABBITMQ_PORT`, `RABBITMQ_USERNAME` và `RABBITMQ_PASSWORD`. Không mở cổng RabbitMQ hoặc tài khoản `guest` ra mạng công cộng.
+
+Các endpoint demo của Delivery Service:
+
+| Method | URL | Nội dung |
+| --- | --- | --- |
+| `POST` | `http://localhost:8082/api/demo/order/synchronous` | Mô phỏng xử lý đơn 1 giây và email đồng bộ 5 giây |
+| `POST` | `http://localhost:8082/api/demo/order/asynchronous` | Mô phỏng email `@Async`; client không chờ tác vụ 5 giây |
+| `POST` | `http://localhost:8082/api/demo/order` | Gửi message String đến `email.queue` |
+| `POST` | `http://localhost:8082/api/demo/order/json` | Gửi JSON đến `email.json.queue` |
+
+Body mẫu cho endpoint JSON:
+
+```json
+{
+  "recipient": "student@example.com",
+  "subject": "Xác nhận đơn giao hàng",
+  "message": "Đơn giao hàng của bạn đã được tiếp nhận."
+}
+```
+
+Luồng nghiệp vụ dùng Topic Exchange `delivery.events`, Routing Key `delivery.assignment.requested` và Queue bền vững `assignment.requested.queue`. Message lỗi sau các lần thử lại được chuyển vào `assignment.requested.dlq` qua Dead Letter Exchange `delivery.events.dlx`. Khi dừng Assignment Service, message được giữ trong Queue và tiếp tục xử lý khi Consumer khởi động lại. Service cần MySQL theo cấu hình Lab 2/3; quy trình phân công tự động cần thêm Assignment Service (`8084`) và Driver Service (`8083`).

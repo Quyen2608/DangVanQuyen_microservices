@@ -73,6 +73,7 @@ public class AssignmentController {
         setDriverAvailability(request.driverId(), false);
         AssignmentEntity entity = assignments.save(
                 new AssignmentEntity(request.deliveryId(), request.driverId(), "ASSIGNED", Instant.now()));
+        updateDeliveryStatus(request.deliveryId(), "ASSIGNED", "Đơn giao hàng đã được phân công.");
         return ResponseEntity.status(HttpStatus.CREATED).body(toResponse(entity));
     }
 
@@ -154,6 +155,11 @@ public class AssignmentController {
     private void setDriverAvailability(long driverId, boolean available) {
         driverClient.patch().uri("/api/drivers/{id}/availability", driverId)
                 .body(Map.of("available", available)).retrieve().toBodilessEntity();
+    }
+
+    private void updateDeliveryStatus(long deliveryId, String status, String note) {
+        deliveryClient.patch().uri("/api/deliveries/{id}/status", deliveryId)
+                .body(Map.of("status", status, "note", note)).retrieve().toBodilessEntity();
     }
 
     private AssignmentResponse toResponse(AssignmentEntity entity) {

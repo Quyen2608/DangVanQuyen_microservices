@@ -63,12 +63,12 @@ FROM lab2_customers WHERE email = 'lab3.linh@example.test'
   AND NOT EXISTS (SELECT 1 FROM lab2_deliveries WHERE tracking_code = 'LAB3-DLV-0005');
 
 INSERT INTO lab2_delivery_status_events (delivery_id, status, note, created_at)
-SELECT delivery.id, delivery.status, 'Dữ liệu mẫu Lab 03', delivery.created_at
+SELECT delivery.id, delivery.status, 'Lab 03 sample data', delivery.created_at
 FROM lab2_deliveries delivery
 WHERE delivery.tracking_code LIKE 'LAB3-DLV-%'
   AND NOT EXISTS (
       SELECT 1
       FROM lab2_delivery_status_events event
       WHERE event.delivery_id = delivery.id
-        AND event.note = 'Dữ liệu mẫu Lab 03'
+        AND event.note = 'Lab 03 sample data'
   );

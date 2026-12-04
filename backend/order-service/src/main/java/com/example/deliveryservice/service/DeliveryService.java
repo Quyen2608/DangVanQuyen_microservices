@@ -10,6 +10,7 @@ import java.util.UUID;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.context.ApplicationEventPublisher;
 
 import com.example.deliveryservice.entity.DeliveryEntity;
 import com.example.deliveryservice.entity.DeliveryRatingEntity;
@@ -29,13 +30,15 @@ public class DeliveryService {
     private final DeliveryStatusEventRepository events;
     private final DeliveryRatingRepository ratings;
     private final CustomerClient customers;
+    private final ApplicationEventPublisher applicationEvents;
 
     public DeliveryService(DeliveryRepository deliveries, DeliveryStatusEventRepository events,
-            DeliveryRatingRepository ratings, CustomerClient customers) {
+            DeliveryRatingRepository ratings, CustomerClient customers, ApplicationEventPublisher applicationEvents) {
         this.deliveries = deliveries;
         this.events = events;
         this.ratings = ratings;
         this.customers = customers;
+        this.applicationEvents = applicationEvents;
     }
 
     @Transactional(readOnly = true)
@@ -62,6 +65,7 @@ public class DeliveryService {
         DeliveryEntity saved = deliveries.save(new DeliveryEntity(trackingCode, customerId,
                 pickupAddress, deliveryAddress, normalizedWeight, fee));
         events.save(new DeliveryStatusEventEntity(saved, "PENDING", "Đơn hàng được tạo."));
+        applicationEvents.publishEvent(new DeliveryCreatedEvent(saved.getId(), saved.getTrackingCode(), Instant.now()));
         return saved;
     }
 
